@@ -14,7 +14,7 @@
 #  用法:
 #    portal_capture.sh [本机IP]    # IP 缺省自动探测; 在线态自动跳过
 #  cron 建议 (独立于登录守护, 与 drift_check 同节奏):
-#    */5 * * * * /bin/bash /root/scripts/portal_capture.sh >> /var/log/portal_login.log 2>&1
+#    */5 * * * * /path/to/portal_capture.sh >> /var/log/portal_login.log 2>&1
 #
 #  依赖: curl 或 wget, sha256sum/md5sum, sed/grep/head/cut/tr/date
 # ============================================================

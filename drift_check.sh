@@ -14,11 +14,11 @@
 #    drift_check.sh ack    确认当前最新 capture, 消除 new_capture 标记
 #
 #  cron 建议 (与 login.sh 同日志, 5 分钟一拍):
-#    */5 * * * * /bin/bash /root/scripts/drift_check.sh >> /var/log/portal_login.log 2>&1
+#    */5 * * * * /path/to/drift_check.sh >> /var/log/portal_login.log 2>&1
 # ============================================================
 
-LOG="/var/log/portal_login.log"
-CAPTURES="/root/scripts/captures"      # 与 portal_login.sh 的 CAPTURE_ROOT 一致
+LOG="${DRIFT_LOG:-/var/log/portal_login.log}"
+CAPTURES="${CAPTURES:-$(cd "$(dirname "$0")" 2>/dev/null && pwd)/captures}"   # 须与 portal_capture.sh 的 CAPTURE_ROOT 一致
 STATE="$CAPTURES/drift_state.txt"
 STREAK_ALERT=3                         # 连续 N 个掉线周期全部账号失败 → 告警
 TAIL_N=300                             # 行为信号分析窗口 (行)
