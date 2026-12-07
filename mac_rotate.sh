@@ -1,7 +1,8 @@
 #!/bin/sh
 # ============================================================
 #  WAN MAC 定时轮换 (NJUPT 校园网)
-#  流程: 对齐窗口 -> 注销(清会话记录) -> 换 MAC -> 重租 -> 主动登录
+#  流程: 对齐窗口 -> 注销旧会话 -> 换 MAC -> 重租 -> 主动登录
+#  换 MAC 写法: 接口节 network.<if>.macaddr + ifup, 轮换后读回内核核对
 #  竞态规避: 对齐到每分钟 :02 秒启动, 独享 ~58s 无干扰窗口
 #  (login.sh 每分钟 :00 tick, 已错开; 全程在下一 tick 前闭环)
 # ============================================================
@@ -9,9 +10,9 @@
 LOG="${ROTATE_LOG:-/var/log/mac_rotate.log}"
 LOCK="${ROTATE_LOCK:-/tmp/mac_rotate.lock}"
 PORTAL_HOST="p.njupt.edu.cn"
+PORT_HTTPS="${PORT_HTTPS:-802}"
 WAN_IF="${WAN_IF:-wan}"                   # IPv4 接口(OpenWrt 逻辑接口名)
 WAN6_IF="${WAN6_IF:-wan6}"                # IPv6 接口, 留空则不处理
-WAN_DEV="${WAN_DEV:-$WAN_IF}"             # uci 设备节名(network.<dev>)
 LOGIN_SCRIPT="${LOGIN_SCRIPT:-$(dirname "$0")/portal_login.sh}"
 LOGIN_LOG="${LOGIN_LOG:-/var/log/portal_login.log}"
 
@@ -37,9 +38,8 @@ _sleep=$(( 62 - _s ))
 OLD_MAC=$(cat "/sys/class/net/${WAN_IF}/address")
 OLD_IP=$(timeout 3 ubus call "network.interface.${WAN_IF}" status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address')
 
-# 2) 注销旧会话: 发起 Radius 注销请求(已验证网络无感);
-#    是否清理设备记录未直接验证——若账号设备数挤占, 症状为轮换后
-#    首账号失败, 由 drift_check 的 fail_msgs 观测捕获
+# 2) 注销旧会话: 必须在换 MAC 之前, 用换前身份发出;
+#    否则旧会话残留, 累计触发"在线数已达最大允许登录数"
 if [ -n "$OLD_IP" ]; then
     _mac=$(cat "/sys/class/net/${WAN_IF}/address" | tr -d ':' | tr 'a-f' 'A-F')
     _resp=$(curl -sk --max-time 5 "https://${PORTAL_HOST}:802/eportal/portal/logout?callback=dr1004&login_method=1&user_account=drcom&user_password=123&ac_logout=1&register_mode=1&wlan_user_ip=${OLD_IP}&wlan_user_ipv6=&wlan_vlan_id=0&wlan_user_mac=${_mac}&wlan_ac_ip=&wlan_ac_name=&jsVersion=4.X" 2>/dev/null)
@@ -54,18 +54,21 @@ NEW_MAC=$(printf '02:%02x:%02x:%02x:%02x:%02x' \
 # 兜底: 未开 ASH_RANDOM_SUPPORT 的 busybox 里 $RANDOM 恒零 → 用 /dev/urandom
 [ "$NEW_MAC" = "02:00:00:00:00:00" ] && NEW_MAC="02$(hexdump -n4 -e '4/1 ":%02x"' /dev/urandom)"
 
-# 4) 写入 uci 设备节 (首次运行自动创建)
-[ -z "$(uci -q get "network.${WAN_DEV}.name")" ] && {
-    uci set "network.${WAN_DEV}=device"
-    uci set "network.${WAN_DEV}.name=${WAN_IF}"
-}
-uci set "network.${WAN_DEV}.macaddr=${NEW_MAC}"
+# 4) 写入接口节(勿创建独立 device 节: 若其 name 与逻辑接口同名,
+#    netifd 会把逻辑接口解析到该空节上, WAN 无法启动)
+uci set "network.${WAN_IF}.macaddr=${NEW_MAC}"
 uci commit network
 
 # 5) 重启 WAN (v4 + v6 同步换身份)
 ifup "$WAN_IF"
 [ -n "$WAN6_IF" ] && ifup "$WAN6_IF"
-log "MAC: $OLD_MAC -> $NEW_MAC (ifup 已触发)"
+sleep 3
+REAL_MAC=$(cat "/sys/class/net/${WAN_IF}/address")
+if [ "$REAL_MAC" = "$NEW_MAC" ]; then
+    log "MAC: $OLD_MAC -> $NEW_MAC (已生效)"
+else
+    log "ERROR MAC 未生效: 期望 $NEW_MAC, 内核为 $REAL_MAC"
+fi
 
 # 6) 等待新租约 (最多 25 秒)
 NEW_IP=""
@@ -76,6 +79,17 @@ while [ "$i" -lt 25 ]; do
     [ -n "$NEW_IP" ] && [ "$NEW_IP" != "$OLD_IP" ] && break
 done
 log "IP: ${OLD_IP:-无} -> ${NEW_IP:-未获取} (${i}s)"
+
+# 链路自检: 拿到 IP 后 portal(内网)必须可达, 否则认证无从谈起。
+# 不可达则重走一次 ifup(netifd 状态与内核一致才能重新 DHCP 协商;
+# 直接 ip link 改 MAC 会造成链路层断开且登录脚本无法自愈)
+if ! curl -sk --max-time 6 -o /dev/null "http://${PORTAL_HOST}:801/" 2>/dev/null \
+   && ! curl -sk --max-time 6 -o /dev/null "https://${PORTAL_HOST}:${PORT_HTTPS:-802}/" 2>/dev/null; then
+    log "WARN portal 不可达, 重启 ${WAN_IF} 重新协商"
+    ifup "$WAN_IF"; sleep 10
+    NEW_IP=$(timeout 3 ubus call "network.interface.${WAN_IF}" status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address')
+    log "IP(重协商): ${NEW_IP:-未获取}"
+fi
 
 # 7) 主动登录新会话 (不等下一分钟 tick)
 sh "$LOGIN_SCRIPT" >> "$LOGIN_LOG" 2>&1

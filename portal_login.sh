@@ -320,6 +320,14 @@ main() {
     _ip=$(get_ip) || { log "ERROR cannot detect IP"; return 1; }
     log "IP=$_ip"
 
+    # 3.1) 链路自检: portal(内网)不可达说明是链路层问题而非未认证,
+    #      逐账号重试只会空转超时(每次 20s), 直接退出等下一 tick
+    if ! http_get "http://${_PORTAL_HOST}:${PORT_HTTP}/eportal/portal/page/loadConfig?callback=dr_ping" >/dev/null 2>&1 \
+       && ! http_get "https://${_PORTAL_HOST}:${PORT_HTTPS}/eportal/portal/page/loadConfig?callback=dr_ping" >/dev/null 2>&1; then
+        log "  LINK-DOWN portal 不可达(链路层问题, 非未认证), 跳过本轮"
+        return 1
+    fi
+
 
     # 4) 协议探测 (旧版 loadConfig 已随 portal 换代失效, 失败不致命 → 回退 drcom)
     _cfg=$(get_config "$_ip" 2>/dev/null) || _cfg="||"
