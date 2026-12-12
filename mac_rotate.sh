@@ -13,7 +13,11 @@ PORTAL_HOST="p.njupt.edu.cn"
 PORT_HTTPS="${PORT_HTTPS:-802}"
 WAN_IF="${WAN_IF:-wan}"                   # IPv4 接口(OpenWrt 逻辑接口名)
 WAN6_IF="${WAN6_IF:-wan6}"                # IPv6 接口, 留空则不处理
-LOGIN_SCRIPT="${LOGIN_SCRIPT:-$(dirname "$0")/portal_login.sh}"
+_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -z "$LOGIN_SCRIPT" ]; then
+    if [ -f "$_DIR/portal_login.sh" ]; then LOGIN_SCRIPT="$_DIR/portal_login.sh"
+    else LOGIN_SCRIPT="$_DIR/login.sh"; fi
+fi
 LOGIN_LOG="${LOGIN_LOG:-/var/log/portal_login.log}"
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> $LOG; }
@@ -92,5 +96,8 @@ if ! curl -sk --max-time 6 -o /dev/null "http://${PORTAL_HOST}:801/" 2>/dev/null
 fi
 
 # 7) 主动登录新会话 (不等下一分钟 tick)
-sh "$LOGIN_SCRIPT" >> "$LOGIN_LOG" 2>&1
-log "轮换完成, 已主动触发 portal 登录"
+if sh "$LOGIN_SCRIPT" >> "$LOGIN_LOG" 2>&1; then
+    log "轮换完成, 已主动登录"
+else
+    log "WARN 主动登录未成功, 由后续定时任务重试"
+fi

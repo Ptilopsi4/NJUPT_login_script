@@ -185,8 +185,10 @@ get_ip() {
             case "$_ip" in 127.*|'') continue ;; esac
             echo "$_ip"; return 0
         done
-        # fallback: any non-lo / non-docker private IP
-        _line=$(ip -4 -o addr show 2>/dev/null | grep -v ' lo \|docker\|br-' | head -1)
+        # fallback: default-route interface first, then any non-lo/docker/bridge
+        _dr=$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+        [ -n "$_dr" ] && { _line=$(ip -4 -o addr show dev "$_dr" 2>/dev/null | head -1); }
+        [ -n "$_line" ] || _line=$(ip -4 -o addr show 2>/dev/null | grep -v ' lo \|docker\| br-\|^br-' | head -1)
         _line=${_line##*inet }; _ip=${_line%%/*}
         case "$_ip" in 127.*|172.17.*|'') ;; *) echo "$_ip"; return 0 ;; esac
     fi
