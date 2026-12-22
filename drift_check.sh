@@ -62,7 +62,12 @@ if [ -n "$_last" ]; then
     [ -n "$_prev" ] && _prevv=$(mf_jsv "$CAPTURES/$_prev/manifest.json")
 fi
 _vc=0
-[ -n "$_newv" ] && [ -n "$_prevv" ] && [ "$_newv" != "$_prevv" ] && _vc=1
+# 任一侧为 unknown(旧格式样本)时不比较, 否则恒为 1
+if [ -n "$_newv" ] && [ -n "$_prevv" ] \
+   && [ "$_newv" != "unknown" ] && [ "$_prevv" != "unknown" ] \
+   && [ "$_newv" != "$_prevv" ]; then
+    _vc=1
+fi
 
 # ---------------- L2: 行为信号 ----------------
 _streak=0 _msgs="" _aes=0 _plain=0
@@ -114,8 +119,10 @@ fi
 # (busybox 可能无 diff, 用哈希对比; _chg: 999=首跑 1=变化 0=无变化)
 _chg=999
 if [ -f "$STATE" ]; then
-    grep -v '^ts=' "$STATE" > "${_tmp}.old" 2>/dev/null
-    grep -v '^ts=' "$_tmp"   > "${_tmp}.new"
+    # protocol_aes/protocol_plain 是 TAIL_N 行滑动窗口内的计数, 会随窗口
+    # 滑动在 0/1 间翻转; 不作为状态变化判据 (protocol_mixed 照旧参与比较)
+    grep -v -E '^(ts|protocol_aes|protocol_plain)=' "$STATE" > "${_tmp}.old" 2>/dev/null
+    grep -v -E '^(ts|protocol_aes|protocol_plain)=' "$_tmp"   > "${_tmp}.new"
     if [ "$(file_hash "${_tmp}.old")" = "$(file_hash "${_tmp}.new")" ]; then
         _chg=0
     else
